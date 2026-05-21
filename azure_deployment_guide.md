@@ -39,11 +39,18 @@ A GitHub Actions workflow file has been automatically created at `.github/workfl
    ```bash
    gunicorn app:app --bind=0.0.0.0 --worker-class aiohttp.GunicornWebWorker
    ```
-3. Go to **Settings > Environment variables** (or Configuration). Add the following Application Settings:
-   - `MicrosoftAppId`: *(Paste the App ID from Phase 1)*
-   - `MicrosoftAppPassword`: *(Paste the Client Secret from Phase 1)*
-   - `SNOWFLAKE_API_URL`: *(Your actual Snowflake API URL)*
-   - `SNOWFLAKE_API_KEY`: *(Your actual Snowflake API Key)*
+3. Now, we need to securely add your passwords and API keys. On the left-hand sidebar, under **Settings**, click on **Environment variables**.
+4. Make sure you are on the **App settings** tab, then click the **+ Add** button.
+5. A panel will slide out on the right. For each of the following variables, enter the Name, paste the Value, and click **Apply** at the bottom of the panel:
+   - **Name**: `MicrosoftAppId` | **Value**: *(Paste your Azure Bot App ID from Phase 1)*
+   - **Name**: `MicrosoftAppPassword` | **Value**: *(Paste your Azure Bot Client Secret from Phase 1)*
+   - **Name**: `SNOWFLAKE_ACCOUNT_URL` | **Value**: *(Your actual Snowflake Account URL)*
+   - **Name**: `SNOWFLAKE_PAT` | **Value**: *(Your Snowflake PAT token)*
+   - **Name**: `SNOWFLAKE_DATABASE` | **Value**: `DEV_DB`
+   - **Name**: `SNOWFLAKE_SCHEMA` | **Value**: `PUBLIC`
+   - **Name**: `SNOWFLAKE_AGENT` | **Value**: `MT_SALES_ANALYTICS_AGENT`
+   - **Name**: `SNOWFLAKE_ROLE` | **Value**: `AGENTIC_USER`
+6. After you have added all eight to the list, click the **Apply** (or **Save**) button at the very top of the main page and confirm to restart the app.
 4. Go to **Deployment Center** -> **Manage publish profile** -> Download it.
 5. In your GitHub repository, go to **Settings > Secrets and variables > Actions**. Add a new repository secret named `AZURE_WEBAPP_PUBLISH_PROFILE` and paste the exact contents of the publish profile file you just downloaded.
 6. Push your code to the `main` branch to trigger the automated deployment.

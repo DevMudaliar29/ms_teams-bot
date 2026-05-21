@@ -40,7 +40,7 @@ memory = MemoryStorage()
 conversation_state = ConversationState(memory)
 
 # Create the Bot instance
-bot = SnowflakeAIBot(conversation_state)
+bot = SnowflakeAIBot(conversation_state, adapter, APP_ID)
 
 # API Endpoint for incoming messages from Teams
 async def messages(req: web.Request) -> web.Response:

@@ -1,12 +1,13 @@
-def create_action_card():
+def create_action_card(disabled=False):
     """
     Returns the JSON dictionary for the Teams Adaptive Card.
     This card contains radio buttons (Input.ChoiceSet) to enforce Action Point selection.
+    If disabled=True, the submit button is removed.
     """
-    return {
+    card = {
       "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
       "type": "AdaptiveCard",
-      "version": "1.3",
+      "version": "1.2",
       "body": [
         {
           "type": "TextBlock",
@@ -23,8 +24,6 @@ def create_action_card():
         {
           "type": "Input.ChoiceSet",
           "id": "action_point",
-          "isRequired": True,
-          "errorMessage": "You must select at least one action point before submitting.",
           "style": "expanded",  # 'expanded' combined with 'isMultiSelect' makes it render as checkboxes
           "isMultiSelect": True,
           "choices": [
@@ -53,11 +52,15 @@ def create_action_card():
           "isMultiline": True,
           "maxLength": 500
         }
-      ],
-      "actions": [
-        {
-          "type": "Action.Submit",
-          "title": "Submit Action"
-        }
       ]
     }
+    
+    if not disabled:
+        card["actions"] = [
+            {
+              "type": "Action.Submit",
+              "title": "Submit Action"
+            }
+        ]
+        
+    return card

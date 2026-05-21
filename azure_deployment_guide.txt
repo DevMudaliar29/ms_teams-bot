@@ -7,7 +7,7 @@ I have proactively added `gunicorn` to your `requirements.txt` file, which is re
 2. Click **Create a resource** and search for **Azure Bot**. Click Create.
 3. Fill in the details (Bot handle, Subscription, Resource Group).
 4. For **Pricing tier**, select `F0` (Free tier).
-5. For **Type of App**, choose **Multi Tenant**.
+5. For **Type of App**, choose **Single Tenant** (or Multi-Tenant if available, but Single Tenant is perfect for internal enterprise bots).
 6. Under **Creation type**, choose **Create new Microsoft App ID**. 
 7. Click **Review + Create**, then **Create**.
 8. Once deployed, go to the resource. Under **Configuration**, you will see your **Microsoft App ID**. Copy this down.

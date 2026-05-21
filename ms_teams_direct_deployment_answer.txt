@@ -1,0 +1,16 @@
+Q: Can I deploy this Python code directly on MS Teams?
+
+A: No, you cannot host Python code directly *inside* Microsoft Teams.
+
+Here is why: 
+Microsoft Teams only acts as the "front-end" user interface. It is essentially just a messenger client. It does not have the capability to run or execute backend Python scripts natively. 
+
+When a user types a message to your bot in Teams, Teams needs a public web URL (an API endpoint) to forward that message to. 
+
+Therefore, deploying a bot always requires two parts:
+1. **The Backend (Your Python Code):** You must host this codebase on a public cloud server that runs 24/7 (such as Azure App Service, AWS, Google Cloud, or Heroku). This gives your code a public HTTPS URL (e.g., https://my-bot.azurewebsites.net/api/messages).
+2. **The Frontend (MS Teams):** You register a "Bot Profile" in the Azure/Teams Developer Portal and tell it the HTTPS URL from Step 1. Then you install that Bot Profile into the Teams application.
+
+Whenever a user chats with the bot in Teams, Teams securely forwards the text to your cloud server over the internet, your Python script processes it via the Snowflake API, and your server sends the response back over the internet for Teams to display.
+
+If you are ready to deploy your code to the cloud, refer to the `azure_deployment_guide.txt` file that is already in your folder for the step-by-step instructions on setting up the Azure Web App and linking it to Teams!

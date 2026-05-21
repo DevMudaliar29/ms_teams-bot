@@ -4,6 +4,8 @@ from botbuilder.schema import ChannelAccount
 import json
 import aiohttp
 import os
+import asyncio
+from botframework.connector.auth import ClaimsIdentity
 
 # Import the adaptive card generator
 from cards import create_action_card
@@ -27,7 +29,7 @@ async def query_snowflake_api(prompt: str, history: list = None) -> str:
         
 
     try:
-        timeout = aiohttp.ClientTimeout(total=120)
+        timeout = aiohttp.ClientTimeout(total=1200)
         connector = aiohttp.TCPConnector(ssl=False)
         async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
             # Step 1: Create thread
@@ -112,11 +114,109 @@ async def query_snowflake_api(prompt: str, history: list = None) -> str:
     except Exception as e:
         return f"Failed to connect to Snowflake API: {str(e)}"
 
+inactivity_timers = {}
+
 class SnowflakeAIBot(ActivityHandler):
-    def __init__(self, conversation_state: ConversationState):
+    def __init__(self, conversation_state: ConversationState, adapter=None, app_id=None):
         # We pass conversation_state so the bot can remember things between messages
         self.conversation_state = conversation_state
         self.convo_data_accessor = self.conversation_state.create_property("ConversationData")
+        self.adapter = adapter
+        self.app_id = app_id or ""
+
+    def _start_inactivity_timer(self, turn_context: TurnContext, current_step: int):
+        convo_ref = TurnContext.get_conversation_reference(turn_context.activity)
+        convo_id = convo_ref.conversation.id
+        
+        with open("timer_debug.log", "a") as f:
+            f.write(f"[{asyncio.get_event_loop().time()}] Timer started for {convo_id} (step={current_step})\n")
+            
+        if convo_id in inactivity_timers:
+            inactivity_timers[convo_id].cancel()
+            
+        async def timer_task():
+            try:
+                if current_step == 2:
+                    for mins in [20, 25]:
+                        sleep_time = 20 if mins == 20 else 5
+                        await asyncio.sleep(sleep_time * 60)
+                        
+                        async def send_action_alert(context):
+                            try:
+                                c_data = await self.convo_data_accessor.get(context, dict)
+                                c_data["pending_alert_response"] = True
+                                await self.conversation_state.save_changes(context)
+                                await context.send_activity(f"⚠️ It's been {mins} minutes. Are you still there? Please respond with Yes/No.")
+                            except Exception as e:
+                                pass
+                                
+                        if self.app_id:
+                            await self.adapter.continue_conversation(reference=convo_ref, callback=send_action_alert, bot_id=self.app_id)
+                        else:
+                            await self.adapter.continue_conversation(reference=convo_ref, callback=send_action_alert, claims_identity=ClaimsIdentity(claims={}, is_authenticated=True))
+
+                    await asyncio.sleep(5 * 60)
+                    async def close_session_30m(context):
+                        c_data = await self.convo_data_accessor.get(context, dict)
+                        c_data["session_closed"] = True
+                        await self.conversation_state.save_changes(context)
+                        await context.send_activity("Session closed due to 30 minutes of inactivity. Type hi, hello, or start to initiate a new session.")
+                        
+                    if self.app_id:
+                        await self.adapter.continue_conversation(reference=convo_ref, callback=close_session_30m, bot_id=self.app_id)
+                    else:
+                        await self.adapter.continue_conversation(reference=convo_ref, callback=close_session_30m, claims_identity=ClaimsIdentity(claims={}, is_authenticated=True))
+                    return
+
+                for mins in [1, 2]:
+                    await asyncio.sleep(1 * 60)
+                    with open("timer_debug.log", "a") as f:
+                        f.write(f"[{asyncio.get_event_loop().time()}] Woke up after {mins} mins for {convo_id}\n")
+                        
+                    async def send_alert(context):
+                        try:
+                            convo_data = await self.convo_data_accessor.get(context, dict)
+                            convo_data["pending_alert_response"] = True
+                            await self.conversation_state.save_changes(context)
+                            
+                            with open("timer_debug.log", "a") as f:
+                                f.write(f"[{asyncio.get_event_loop().time()}] Inside send_alert callback\n")
+                            await context.send_activity(f"⚠️ It's been {mins} minutes. Are you still there? Please respond with Yes/No.")
+                            with open("timer_debug.log", "a") as f:
+                                f.write(f"[{asyncio.get_event_loop().time()}] send_activity SUCCESS\n")
+                        except Exception as e:
+                            with open("timer_debug.log", "a") as f:
+                                f.write(f"[{asyncio.get_event_loop().time()}] send_activity FAILED: {e}\n")
+                                
+                    with open("timer_debug.log", "a") as f:
+                        f.write(f"[{asyncio.get_event_loop().time()}] Calling continue_conversation\n")
+                        
+                    if self.app_id:
+                        await self.adapter.continue_conversation(reference=convo_ref, callback=send_alert, bot_id=self.app_id)
+                    else:
+                        await self.adapter.continue_conversation(reference=convo_ref, callback=send_alert, claims_identity=ClaimsIdentity(claims={}, is_authenticated=True))
+                    
+                await asyncio.sleep(1 * 60)
+                async def close_session(context):
+                    convo_data = await self.convo_data_accessor.get(context, dict)
+                    convo_data["session_closed"] = True
+                    await self.conversation_state.save_changes(context)
+                    await context.send_activity("Session closed due to 3 minutes of inactivity. Type hi, hello, or start to initiate a new session.")
+                    
+                if self.app_id:
+                    await self.adapter.continue_conversation(reference=convo_ref, callback=close_session, bot_id=self.app_id)
+                else:
+                    await self.adapter.continue_conversation(reference=convo_ref, callback=close_session, claims_identity=ClaimsIdentity(claims={}, is_authenticated=True))
+            except asyncio.CancelledError:
+                with open("timer_debug.log", "a") as f:
+                    f.write(f"[{asyncio.get_event_loop().time()}] Timer cancelled for {convo_id}\n")
+            except Exception as e:
+                import traceback
+                with open("timer_debug.log", "a") as f:
+                    f.write(f"[{asyncio.get_event_loop().time()}] Error: {e}\n{traceback.format_exc()}\n")
+                
+        if self.adapter:
+            inactivity_timers[convo_id] = asyncio.create_task(timer_task())
 
     async def on_turn(self, turn_context: TurnContext):
         # This runs at the end of every message turn to save our variables
@@ -132,6 +232,19 @@ class SnowflakeAIBot(ActivityHandler):
                 )
 
     async def on_message_activity(self, turn_context: TurnContext):
+        convo_id = turn_context.activity.conversation.id
+        if convo_id in inactivity_timers:
+            inactivity_timers[convo_id].cancel()
+            del inactivity_timers[convo_id]
+            
+        try:
+            await self._handle_message_activity(turn_context)
+        finally:
+            convo_data = await self.convo_data_accessor.get(turn_context, dict)
+            if not convo_data.get("session_closed"):
+                self._start_inactivity_timer(turn_context, convo_data.get("step", 0))
+
+    async def _handle_message_activity(self, turn_context: TurnContext):
         # Load the memory for this specific conversation
         convo_data = await self.convo_data_accessor.get(turn_context, dict)
         
@@ -146,7 +259,11 @@ class SnowflakeAIBot(ActivityHandler):
         # ==========================================
         # 1. HANDLE ADAPTIVE CARD SUBMISSIONS
         # ==========================================
-        if turn_context.activity.value:
+        if turn_context.activity.value is not None:
+            if convo_data.get("session_closed"):
+                await turn_context.send_activity("Session closed, type hi/hello/.start to open a new session")
+                return
+                
             submitted_data = turn_context.activity.value
             selected_action = submitted_data.get("action_point")
             other_text = submitted_data.get("other_action_text", "").strip()
@@ -158,10 +275,21 @@ class SnowflakeAIBot(ActivityHandler):
                     action_msg += f" (Details: {other_text})"
                     
                 await turn_context.send_activity(
-                    f"✅ Action point '{action_msg}' recorded! Session closed successfully. Have a great day!"
+                    f"✅ Action point '{action_msg}' recorded! Session closed, type hi/hello/.start to open a new session"
                 )
-                # Clear the session state
-                convo_data.clear()
+                
+                # Disable the card button by updating the activity
+                try:
+                    if turn_context.activity.reply_to_id:
+                        updated_card = create_action_card(disabled=True)
+                        updated_activity = MessageFactory.attachment(CardFactory.adaptive_card(updated_card))
+                        updated_activity.id = turn_context.activity.reply_to_id
+                        await turn_context.update_activity(updated_activity)
+                except Exception as e:
+                    print(f"Failed to update activity: {e}")
+                    
+                # Mark the session as closed
+                convo_data["session_closed"] = True
             else:
                 await turn_context.send_activity("⚠️ You submitted the form but didn't select an action. Please select one.")
             return
@@ -182,6 +310,35 @@ class SnowflakeAIBot(ActivityHandler):
             
         user_text_lower = user_text.lower()
         
+        # Handle Alert Response
+        if convo_data.get("pending_alert_response"):
+            convo_data["pending_alert_response"] = False
+            if user_text_lower in ["yes", "y", "yeah", "yep", "sure"]:
+                last_q = convo_data.get("last_question", "Please continue.")
+                await turn_context.send_activity(f"Great. {last_q}")
+                return
+            elif user_text_lower in ["no", "nope", "n"]:
+                convo_data["session_closed"] = True
+                await turn_context.send_activity("Session closed. Type hi, hello, or start to open a new session.")
+                return
+            # If they typed something else, they ignored the alert and answered the question directly. Let it fall through.
+        
+        # ==========================================
+        # 2.5 HANDLE SESSION RESTART & STATUS
+        # ==========================================
+        greeting_words = ["hi", "hello", "start", ".start", "new", "hey", "restart"]
+        if user_text_lower in greeting_words:
+            convo_data["step"] = 0
+            convo_data["has_submitted_actions"] = False
+            convo_data["session_closed"] = False
+            # Not clearing chat_history so previous session context is retained
+            await turn_context.send_activity("Welcome! Please enter the Chain Name (e.g., DMART) and Store Name (e.g., Powai).")
+            return
+            
+        if convo_data.get("session_closed"):
+            await turn_context.send_activity("Session closed, type hi/hello/.start to open a new session")
+            return
+        
         # ==========================================
         # 3. ROUTE TO SNOWFLAKE AI BASED ON STEP
         # ==========================================
@@ -198,7 +355,7 @@ class SnowflakeAIBot(ActivityHandler):
                 prompt = (
                     f"The user was previously given these store options: {convo_data['multiple_store_options']}. "
                     f"The user selected option: '{user_text}'. "
-                    "Please identify this specific store and provide the standard Q&A insights for it."
+                    "Please ONLY identify this specific store and provide its details. DO NOT provide any insights or predefined Q&A yet."
                 )
                 # Clear the options so it doesn't interfere later
                 convo_data["multiple_store_options"] = None
@@ -210,7 +367,7 @@ class SnowflakeAIBot(ActivityHandler):
                     await turn_context.send_activity(f"Great! Looking up '{corrected_name}'...")
                     prompt = (
                         f"Identify store based on user input: {corrected_name}. "
-                        "Generate the predefined Q&A strictly in the context of the identified store and chain name only. "
+                        "ONLY return the identified store name and details. DO NOT generate any predefined Q&A or insights. "
                         "If there are multiple stores matching this location, include the exact phrase 'MULTIPLE_STORES_FOUND' and list the options as a numbered list."
                     )
                     convo_data["pending_correction"] = None
@@ -223,9 +380,9 @@ class SnowflakeAIBot(ActivityHandler):
                 await turn_context.send_activity("Checking with Snowflake AI...")
                 prompt = (
                     f"Identify store based on user input: {user_text}. "
-                    "Generate the predefined Q&A strictly in the context of the identified store and chain name only. "
+                    "ONLY return the identified store name and details (like store code and location). DO NOT generate any predefined Q&A or insights yet. "
                     "If there are multiple stores matching this location, include the exact phrase 'MULTIPLE_STORES_FOUND' and list the options as a numbered list. "
-                    "If no exact match is found, but you find a closely related store (e.g., typo like 'dmart pawai' instead of 'D Mart Powai'), return the exact phrase 'DID_YOU_MEAN: [Corrected Store Name]'. Do not provide insights yet. "
+                    "If no exact match is found, but you find a closely related store (e.g., typo like 'dmart pawai' instead of 'D Mart Powai'), return the exact phrase 'DID_YOU_MEAN: [Corrected Store Name]'. "
                     "If no store is found and there are no close matches, include the exact phrase 'STORE_NOT_FOUND'."
                 )
                 
@@ -250,6 +407,7 @@ class SnowflakeAIBot(ActivityHandler):
                 
                 convo_data["pending_correction"] = corrected_name
                 await turn_context.send_activity(f"Hmm, I couldn't find an exact match. Did you mean **{corrected_name}**? (Yes/No)")
+                convo_data["last_question"] = f"Did you mean **{corrected_name}**? (Yes/No)"
                 return
                 
             if any(phrase in resp_lower for phrase in not_found_phrases):
@@ -265,17 +423,50 @@ class SnowflakeAIBot(ActivityHandler):
                 await turn_context.send_activity("ℹ️ Please reply with the corresponding number to choose your store.")
                 return
             
-            # Save to history
-            convo_data["chat_history"].append({"role": "user", "content": user_text})
-            convo_data["chat_history"].append({"role": "assistant", "content": ai_response})
-            
+            # If it's a successful match, store it and ask for confirmation
+            convo_data["identified_store"] = ai_response
             await turn_context.send_activity(ai_response)
+            await turn_context.send_activity("Is this the correct store? (Yes/No)")
+            convo_data["last_question"] = "Is this the correct store? (Yes/No)"
             
-            # Ask for follow ups
-            await turn_context.send_activity("Do you have any follow up questions? (Yes/No)")
+            # Update state to indicate we are now waiting for store confirmation
+            convo_data["step"] = 0.5
             
-            # Update state to indicate we are now in the follow-up phase
-            convo_data["step"] = 1
+        elif convo_data["step"] == 0.5:
+            # STEP 0.5: Store Confirmation Phase
+            if user_text_lower in ["yes", "y", "yeah", "yep", "sure", "correct"]:
+                await turn_context.send_activity("Fetching insights for this store...")
+                
+                store_info = convo_data.get("identified_store", "")
+                prompt = (
+                    f"The user has confirmed this store: {store_info}. "
+                    "Please generate the predefined Q&A insights and their corresponding answers strictly in the context of this specific store."
+                )
+                
+                ai_response = await query_snowflake_api(prompt)
+                
+                # API Failure Check
+                if ai_response.startswith("Error from Snowflake AI") or ai_response.startswith("Failed to connect"):
+                    await turn_context.send_activity(f"⚠️ {ai_response}")
+                    await turn_context.send_activity("Please try again later.")
+                    return
+                
+                # Save to history
+                convo_data["chat_history"].append({"role": "user", "content": f"Confirmed store: {store_info}"})
+                convo_data["chat_history"].append({"role": "assistant", "content": ai_response})
+                
+                await turn_context.send_activity(ai_response)
+                
+                # Ask for follow ups
+                await turn_context.send_activity("Do you have any follow up questions? (Yes/No)")
+                convo_data["last_question"] = "Do you have any follow up questions? (Yes/No)"
+                convo_data["step"] = 1
+                
+            elif user_text_lower in ["no", "nope", "n", "incorrect"]:
+                await turn_context.send_activity("Okay, please type the exact Chain and Store name again.")
+                convo_data["step"] = 0
+            else:
+                await turn_context.send_activity("Please answer Yes or No to confirm if the identified store is correct.")
             
         elif convo_data["step"] == 1:
             # STEP 1: Follow-up Questions Phase
@@ -283,6 +474,7 @@ class SnowflakeAIBot(ActivityHandler):
                 # User is done with questions, send the action card
                 card_attachment = CardFactory.adaptive_card(create_action_card())
                 message = MessageFactory.attachment(card_attachment)
+                message.text = "Please select the required action for this store:"
                 await turn_context.send_activity(message)
                 
                 # Move to waiting for submission step
@@ -312,8 +504,11 @@ class SnowflakeAIBot(ActivityHandler):
                 convo_data["chat_history"].append({"role": "assistant", "content": ai_response})
                 
                 await turn_context.send_activity(ai_response)
-                await turn_context.send_activity("Do you have any more follow up questions? (Yes/No)")
+                await turn_context.send_activity("Do you have any further questions? (Yes/No)")
+                convo_data["last_question"] = "Do you have any further questions? (Yes/No)"
                 
         elif convo_data["step"] == 2:
             # STEP 2: Waiting for Action Card submission
-            await turn_context.send_activity("🛑 Please select an action from the card above and click Submit to close the session.")
+            msg = "🛑 Please select an action from the card above and click Submit to close the session."
+            await turn_context.send_activity(msg)
+            convo_data["last_question"] = msg
